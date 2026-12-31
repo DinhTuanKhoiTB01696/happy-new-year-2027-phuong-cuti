@@ -125,9 +125,9 @@ export interface PetalsAndHorizonSystem {
 
 export function createPetalsAndHorizon(isMobile: boolean): PetalsAndHorizonSystem {
   const group = new THREE.Group();
-  const count = isMobile ? 65 : 240;
+  const count = isMobile ? 20 : 240;
 
-  // 1) 65 (mobile) hoặc 240 (desktop) cánh hoa anh đào & hoa hồng 3D bay lượn trong không gian sâu
+  // 1) 20 (mobile Ultra-Lite) hoặc 240 (desktop) cánh hoa anh đào & hoa hồng 3D bay lượn trong không gian sâu
   const petalGeo = createPetalGeometry(isMobile);
   const shades = new Float32Array(count);
   const agents: PetalAgent[] = [];

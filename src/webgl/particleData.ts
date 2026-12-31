@@ -105,8 +105,9 @@ function buildYearPairTargets(count: number, rng: () => number, isMobile: boolea
   const digit6Pts = sampleGlyphPoints([{ ch: '6', xFrac: 0.77 }], isMobile);
   const digit7Pts = sampleGlyphPoints([{ ch: '7', xFrac: 0.77 }], isMobile);
 
-  const prefixCount = Math.floor(count * 0.42);
-  const lastDigitCount = Math.floor(count * 0.16);
+  // Mobile (3.000 hạt): ưu tiên 68% hạt cho 4 chữ số 2026/2027 để nét chữ vẫn rõ ràng sắc nét; Desktop giữ nguyên 58%
+  const prefixCount = Math.floor(count * (isMobile ? 0.5 : 0.42));
+  const lastDigitCount = Math.floor(count * (isMobile ? 0.18 : 0.16));
   const textEnd = prefixCount + lastDigitCount;
 
   const writeYearColor = (

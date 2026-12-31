@@ -104,12 +104,13 @@ const FRAGMENT_SHADER = /* glsl */ `
  * - Chuyển màu hồng phấn → vàng champagne lấp lánh + vân cánh mảnh & đốm sao nhỏ.
  */
 function createButterflyWingTexture(isMobile: boolean): THREE.CanvasTexture {
-  const size = 256;
+  const size = isMobile ? 128 : 256;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
   ctx.clearRect(0, 0, size, size);
+  if (isMobile) ctx.scale(0.5, 0.5);
 
   // Tọa độ gốc thân bướm ở mép trái (x = 8, y = 128), cánh xòe mượt sang phải (x → 246)
   // 1) Cánh trên (Forewing) bo cong mềm thanh thoát

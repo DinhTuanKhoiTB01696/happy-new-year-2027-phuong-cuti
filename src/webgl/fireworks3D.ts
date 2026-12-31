@@ -116,8 +116,8 @@ const HEAD_VERTEX = /* glsl */ `
       ? (0.25 + 0.75 * step(0.35, fract(uTime * 16.0 + position.x * 7.3 + position.y * 5.9)))
       : 1.0;
 
-    float mobileBoost = mix(1.0, 1.48, uMobileGlow);
-    float maxPt = mix(56.0, 74.0, uMobileGlow);
+    float mobileBoost = mix(1.0, 1.12, uMobileGlow);
+    float maxPt = mix(56.0, 22.0, uMobileGlow);
     gl_PointSize = clamp(aSize * mobileBoost * uPixelRatio * (15.0 / max(1.8, -mvPos.z)), 0.0, maxPt);
     vColor = aColor;
     vAlpha = aAlpha * flicker;
@@ -136,16 +136,15 @@ const HEAD_FRAGMENT = /* glsl */ `
     if (d > 1.0) discard;
 
     if (uMobileGlow > 0.5) {
-      // Mobile (0MB Bloom): vầng hào quang mềm smoothstep giữ nguyên sắc vàng/hồng/tím/xanh rực rỡ + lõi trắng nhỏ sáng chói
-      float core = 1.0 - smoothstep(0.0, 0.28, d);
-      float midHalo = 1.0 - smoothstep(0.06, 0.68, d);
-      float outerHalo = 1.0 - smoothstep(0.0, 1.0, d);
+      // Mobile Ultra-Lite (0MB Bloom, chống overdraw): hào quang gọn rực sắc màu lễ hội + lõi trắng sáng
+      float core = 1.0 - smoothstep(0.0, 0.34, d);
+      float outerHalo = 1.0 - smoothstep(0.05, 1.0, d);
       outerHalo = outerHalo * outerHalo;
 
       float peak = max(0.001, max(vColor.r, max(vColor.g, vColor.b)));
       vec3 hue = vColor / peak;
-      vec3 col = mix(hue * 1.12, vec3(1.0, 0.98, 0.94), core * 0.58);
-      float alpha = clamp(core * 0.92 + midHalo * 0.58 + outerHalo * 0.48, 0.0, 1.0) * vAlpha;
+      vec3 col = mix(hue * 1.14, vec3(1.0, 0.98, 0.94), core * 0.56);
+      float alpha = clamp(core * 0.92 + outerHalo * 0.62, 0.0, 1.0) * vAlpha;
       gl_FragColor = vec4(col, alpha);
       return;
     }
@@ -172,27 +171,28 @@ export interface Fireworks3DSystem {
   launchFinaleBarrage: () => void;
   launchGrandSalvo: (count?: number, frameCenter?: boolean) => void;
   launchHeartSalvo: (count?: number) => void;
+  clearPending: () => void;
   update: (time: number, dt: number) => void;
   dispose: () => void;
 }
 
 /**
  * Hệ thống Pháo Hoa Vệt Sáng 3D (Volumetric Trail Fireworks) hỗ trợ Adaptive Performance Tier:
- * - Mobile: tối đa 4 quả nổ đồng thời, 55–65 tia/quả, đuôi 6 điểm mượt, hào quang smoothstep + AdditiveBlending 0MB Bloom
+ * - Mobile Ultra-Lite: tối đa 3 quả nổ đồng thời, 32 tia/quả, đuôi 4 điểm, giới hạn point size <= 22px chống overdraw
  * - Desktop: đầy đủ 90–140 tia/quả, đuôi 10 điểm, đầu tia HDR 2.4–3.2 qua UnrealBloomPass
  */
 export function createFireworks3DSystem(
   isMobile: boolean,
-  pixelRatio = Math.min(window.devicePixelRatio || 1, isMobile ? 1.25 : 2),
+  pixelRatio = isMobile ? 1 : Math.min(window.devicePixelRatio || 1, 2),
 ): Fireworks3DSystem {
   const group = new THREE.Group();
-  const trailLen = isMobile ? 6 : 10;
-  const maxSimultaneousBursts = isMobile ? 4 : 18;
-  const maxRays = isMobile ? 260 : 2800; // Mobile: 4 quả × 65 tia = 260 tia (giảm >90% dung lượng GPU buffer)
-  const maxRockets = isMobile ? 4 : 24;
-  const maxFlashes = isMobile ? 6 : 24;
-  const headsPerRay = isMobile ? 2 : 4;
-  const raySizeMul = isMobile ? 1.22 : 1.0;
+  const trailLen = isMobile ? 4 : 10;
+  const maxSimultaneousBursts = isMobile ? 3 : 18;
+  const maxRays = isMobile ? 96 : 2800; // Mobile Ultra-Lite: 3 quả × 32 tia = 96 tia
+  const maxRockets = isMobile ? 3 : 24;
+  const maxFlashes = isMobile ? 4 : 24;
+  const headsPerRay = isMobile ? 1 : 4;
+  const raySizeMul = isMobile ? 1.05 : 1.0;
 
   const segmentsPerRay = trailLen - 1;
   const totalTrailVerts = (maxRays + maxRockets) * segmentsPerRay * 2;
@@ -362,7 +362,7 @@ export function createFireworks3DSystem(
     spawnFlash(x, y, z, primary);
 
     if (kind === 'heart') {
-      const n = isMobile ? 58 : 120;
+      const n = isMobile ? 32 : 120;
       const heartCol: [number, number, number] = [1.0, 0.24, 0.55]; // hồng magenta rực
       const goldTrim: [number, number, number] = [1.0, 0.84, 0.44];
       for (let i = 0; i < n; i++) {
@@ -391,8 +391,8 @@ export function createFireworks3DSystem(
     }
 
     if (kind === 'doubleRing') {
-      const outerN = isMobile ? 38 : 82;
-      const innerN = isMobile ? 22 : 52;
+      const outerN = isMobile ? 20 : 82;
+      const innerN = isMobile ? 12 : 52;
       const tiltX = rand(-0.55, 0.55);
       const tiltY = rand(-0.55, 0.55);
       const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(tiltX, tiltY, 0));
@@ -442,7 +442,7 @@ export function createFireworks3DSystem(
     }
 
     const isWillow = kind === 'willow';
-    const n = isMobile ? (isWillow ? 56 : 64) : isWillow ? 120 : 140;
+    const n = isMobile ? 32 : isWillow ? 120 : 140;
     const willowGold: [number, number, number] = [1.0, 0.82, 0.4];
     const willowCream: [number, number, number] = [1.0, 0.94, 0.72];
 
@@ -551,7 +551,7 @@ export function createFireworks3DSystem(
   const launchImmediateTriple = (frameCenter = true) => {
     const zones: Array<'left' | 'right' | 'top'> = ['left', 'right', 'top'];
     const kinds: BurstKind[] = ['chrysanthemum', 'willow', 'doubleRing'];
-    const staggerMs = isMobile ? 250 : 180;
+    const staggerMs = isMobile ? 280 : 180;
     zones.forEach((zone, idx) => {
       schedule(() => {
         const { x, y, z } = pickTargetCoords(zone, frameCenter);
@@ -562,7 +562,7 @@ export function createFireworks3DSystem(
 
   /**
    * ĐẠI TIỆC PHÁO HOA 5 GIÂY LIÊN HOÀN NGAY KHI ẢNH PHƯƠNG HIỆN RA:
-   * - Mobile: 11 quả xen kẽ mượt mà suốt 5.0 giây (~450ms/quả), giới hạn ≤ 4 quả nổ đồng thời → ZERO đột biến RAM!
+   * - Mobile Ultra-Lite: 9 quả xen kẽ mượt mà suốt 5.0 giây (~540ms/quả), giới hạn ≤ 3 quả nổ đồng thời → 60fps tuyệt đối!
    * - Desktop: 17 quả pháo hoa 3D lớn đa sắc trong trọn 5.0 giây (cách nhau 0.26–0.34s/quả)
    * - Luân phiên trái – phải – đỉnh đầu (tuyệt đối tránh vùng khuôn mặt & bó hoa Phương ở giữa)
    */
@@ -577,8 +577,6 @@ export function createFireworks3DSystem(
       { zone: 'left', kind: 'doubleRing', pal: 4 },
       { zone: 'right', kind: 'chrysanthemum', pal: 3 },
       { zone: 'top', kind: 'heart', pal: 1 },
-      { zone: 'left', kind: 'willow', pal: 0 },
-      { zone: 'right', kind: 'doubleRing', pal: 2 },
     ];
 
     const desktopPlan: Array<{ zone: 'left' | 'right' | 'top'; kind: BurstKind; pal: number }> = [
@@ -605,7 +603,7 @@ export function createFireworks3DSystem(
     let offsetMs = 0;
     barragePlan.forEach((item, idx) => {
       const fireAt = offsetMs;
-      offsetMs += isMobile ? 430 + ((idx * 29) % 55) : 265 + ((idx * 37) % 75);
+      offsetMs += isMobile ? 530 + ((idx * 29) % 50) : 265 + ((idx * 37) % 75);
       schedule(() => {
         if (idx < 3 || idx % 2 === 0) {
           const p = pickTargetCoords(item.zone, true);
@@ -722,11 +720,16 @@ export function createFireworks3DSystem(
     headMat.uniforms.uPixelRatio.value = pr;
   };
 
+  const clearPending = () => {
+    for (const id of pendingTimers) window.clearTimeout(id);
+    pendingTimers.length = 0;
+  };
+
   const update = (time: number, dt: number) => {
     headMat.uniforms.uTime.value = time;
 
-    // Dịch lịch sử theo nhịp cố định (~24ms trên mobile 6 điểm, ~19ms trên desktop 10 điểm) để đuôi cong dài mượt
-    const trailStepSec = isMobile ? 0.024 : 0.019;
+    // Dịch lịch sử theo nhịp cố định (~32ms trên mobile 4 điểm, ~19ms trên desktop 10 điểm) để đuôi cong mượt
+    const trailStepSec = isMobile ? 0.032 : 0.019;
     trailAccum += dt;
     const shiftTrail = trailAccum >= trailStepSec;
     if (shiftTrail) trailAccum = trailAccum % trailStepSec;
@@ -737,10 +740,10 @@ export function createFireworks3DSystem(
       launchRocket(density === 'finale');
       nextAutoIn = isMobile
         ? density === 'finale'
-          ? rand(1.2, 1.55)
+          ? rand(1.35, 1.75)
           : density === 'reading'
-            ? rand(2.4, 3.4)
-            : rand(1.3, 1.85)
+            ? rand(2.6, 3.6)
+            : rand(1.5, 2.1)
         : density === 'finale'
           ? rand(0.9, 1.2)
           : density === 'reading'
@@ -874,7 +877,7 @@ export function createFireworks3DSystem(
         tVert++;
       }
 
-      // Đầu tia sáng lấp lánh
+      // Đầu tia sáng lấp lánh (Mobile Ultra-Lite: 1 đầu tia duy nhất chống overdraw; Desktop: + 3 hạt lửa rải đuôi)
       const hv3 = hVert * 3;
       headPositions[hv3] = r.hx[0];
       headPositions[hv3 + 1] = r.hy[0];
@@ -887,20 +890,7 @@ export function createFireworks3DSystem(
       headStrobes[hVert] = t > 0.48 ? r.strobe : 0;
       hVert++;
 
-      if (isMobile) {
-        // Mobile (đuôi 6 điểm): 1 hạt lửa dọc thân đuôi (k = 3) giúp vệt pháo hoa dày đẹp mà nhẹ 50%
-        const m3 = hVert * 3;
-        headPositions[m3] = r.hx[3];
-        headPositions[m3 + 1] = r.hy[3];
-        headPositions[m3 + 2] = r.hz[3];
-        headColors[m3] = r.r * (hdrNow * 0.78);
-        headColors[m3 + 1] = r.g * (hdrNow * 0.78);
-        headColors[m3 + 2] = r.b * (hdrNow * 0.78);
-        headSizes[hVert] = r.size * 0.54 * (1.0 - t * 0.45);
-        headAlphas[hVert] = lifeAlpha * 0.68;
-        headStrobes[hVert] = 0;
-        hVert++;
-      } else {
+      if (!isMobile) {
         // Desktop (đuôi 10 điểm): giữ nguyên 3 hạt lửa rải dọc đuôi (k = 2, 5, 8)
         const m3 = hVert * 3;
         headPositions[m3] = r.hx[2];
@@ -977,8 +967,7 @@ export function createFireworks3DSystem(
   };
 
   const dispose = () => {
-    for (const id of pendingTimers) window.clearTimeout(id);
-    pendingTimers.length = 0;
+    clearPending();
     trailGeo.dispose();
     trailMat.dispose();
     headGeo.dispose();
@@ -995,6 +984,7 @@ export function createFireworks3DSystem(
     launchFinaleBarrage,
     launchGrandSalvo,
     launchHeartSalvo,
+    clearPending,
     update,
     dispose,
   };

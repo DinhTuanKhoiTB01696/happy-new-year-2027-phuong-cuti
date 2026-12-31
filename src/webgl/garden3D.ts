@@ -2,7 +2,7 @@ import * as THREE from 'three';
 
 const GOLDEN_ANGLE = 2.399963229728653; // 137.507764°
 const MAX_CLUSTERS_DESKTOP = 44;
-const MAX_CLUSTERS_MOBILE = 22;
+const MAX_CLUSTERS_MOBILE = 14;
 
 interface FloretSpec {
   localPos: THREE.Vector3;
@@ -64,8 +64,8 @@ const FIREFLY_VERTEX = /* glsl */ `
 
     float pulse = 0.45 + 0.55 * sin(uTime * 2.3 + aPhase);
     vGlow = pulse;
-    float boost = mix(1.0, 1.38, uMobileGlow);
-    float maxPt = mix(20.0, 28.0, uMobileGlow);
+    float boost = mix(1.0, 1.15, uMobileGlow);
+    float maxPt = mix(20.0, 14.0, uMobileGlow);
     gl_PointSize = clamp(aSize * boost * uPixelRatio * (10.5 / max(1.8, -mvPos.z)) * (0.82 + pulse * 0.32), 2.0, maxPt);
   }
 `;
@@ -80,11 +80,11 @@ const FIREFLY_FRAGMENT = /* glsl */ `
     if (d > 1.0) discard;
 
     if (uMobileGlow > 0.5) {
-      float core = 1.0 - smoothstep(0.0, 0.36, d);
+      float core = 1.0 - smoothstep(0.0, 0.42, d);
       float halo = 1.0 - smoothstep(0.0, 1.0, d);
       vec3 warmGold = vec3(1.0, 0.88, 0.54);
-      vec3 col = mix(warmGold * 1.15, vec3(1.0, 0.97, 0.86), core * 0.72);
-      float alpha = (core * 0.85 + halo * halo * 0.55) * (0.58 + 0.42 * vGlow);
+      vec3 col = mix(warmGold * 1.12, vec3(1.0, 0.97, 0.86), core * 0.72);
+      float alpha = (core * 0.85 + halo * halo * 0.45) * (0.58 + 0.42 * vGlow);
       gl_FragColor = vec4(col, alpha);
       return;
     }
@@ -185,7 +185,7 @@ function createHydrangeaFloretGeometry(isMobile: boolean): THREE.BufferGeometry 
   merged.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   merged.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   merged.setIndex(indices);
-  merged.computeVertexNormals();
+  if (!isMobile) merged.computeVertexNormals();
   return merged;
 }
 
@@ -222,7 +222,7 @@ function createHydrangeaLeafGeometry(isMobile: boolean): THREE.BufferGeometry {
   }
 
   geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  geo.computeVertexNormals();
+  if (!isMobile) geo.computeVertexNormals();
   return geo;
 }
 
@@ -245,32 +245,30 @@ export interface Garden3DSystem {
 
 /**
  * Vườn Hoa Cẩm Tú Cầu Hồng Phấn 3D (Pink Hydrangea Garden) đồng bộ 100% với bó hoa trên tay Phương:
- * - Mobile: 16 chùm cầu (26 bông 4 cánh/chùm, scale 1.25x, curveSegments=3, MeshLambertMaterial siêu nhẹ)
+ * - Mobile Ultra-Lite: 10 chùm cầu (14 bông 4 cánh/chùm, MeshBasicMaterial 0 đèn chiếu sáng, shading độ cao sẵn)
  * - Desktop: 34 chùm cầu (56 bông 4 cánh/chùm, MeshStandardMaterial + 3 đèn mềm)
  * - Chuyển sắc tự nhiên: đỉnh trắng hồng kem (#fff1f6) & hồng pastel (#ffd1e6) → thân #ff9ec7 → đáy #e879a9
  */
 export function createGarden3DSystem(
   isMobile: boolean,
-  pixelRatio = Math.min(window.devicePixelRatio || 1, isMobile ? 1.25 : 2),
+  pixelRatio = isMobile ? 1 : Math.min(window.devicePixelRatio || 1, 2),
 ): Garden3DSystem {
   const group = new THREE.Group();
   const maxClusters = isMobile ? MAX_CLUSTERS_MOBILE : MAX_CLUSTERS_DESKTOP;
-  const floretsPerCluster = isMobile ? 26 : 56;
-  const leavesPerCluster = isMobile ? 3 : 4;
-  const floretScaleBoost = isMobile ? 1.25 : 1.0;
-  const clusterRadiusBoost = isMobile ? 1.12 : 1.0;
+  const floretsPerCluster = isMobile ? 14 : 56;
+  const leavesPerCluster = isMobile ? 2 : 4;
+  const floretScaleBoost = isMobile ? 1.52 : 1.0;
+  const clusterRadiusBoost = isMobile ? 1.18 : 1.0;
 
-  // ───────── ÁNH SÁNG MỀM RIÊNG CHO VƯỜN CẨM TÚ CẦU ─────────
-  const hemiLight = new THREE.HemisphereLight('#ffe6f2', '#1b0a24', isMobile ? 1.32 : 1.15);
-  group.add(hemiLight);
-
-  // Ánh sáng ấm chiếu dịu từ trên-trước để các khối cầu hoa bồng bềnh nổi khối, KHÔNG bóng nhựa gắt
-  const warmDir = new THREE.DirectionalLight('#fff1dc', isMobile ? 1.18 : 1.35);
-  warmDir.position.set(2.5, 5.8, 4.2);
-  group.add(warmDir);
-
-  // Rim light nhẹ phía sau chỉ bật trên desktop (mobile dùng MeshLambertMaterial + shading chiều cao sẵn)
+  // ───────── ÁNH SÁNG MỀM RIÊNG CHO DESKTOP (MOBILE DÙNG MeshBasicMaterial TẮT 100% ĐÈN) ─────────
   if (!isMobile) {
+    const hemiLight = new THREE.HemisphereLight('#ffe6f2', '#1b0a24', 1.15);
+    group.add(hemiLight);
+
+    const warmDir = new THREE.DirectionalLight('#fff1dc', 1.35);
+    warmDir.position.set(2.5, 5.8, 4.2);
+    group.add(warmDir);
+
     const backRim = new THREE.DirectionalLight('#ffd1e6', 0.72);
     backRim.position.set(-3.2, 3.6, -4.8);
     group.add(backRim);
@@ -279,7 +277,7 @@ export function createGarden3DSystem(
   // ───────── INSTANCED MESHES (SIÊU MƯỢT 60FPS) ─────────
   const floretGeo = createHydrangeaFloretGeometry(isMobile);
   const floretMat = isMobile
-    ? new THREE.MeshLambertMaterial({
+    ? new THREE.MeshBasicMaterial({
         vertexColors: true,
         side: THREE.DoubleSide,
       })
@@ -296,7 +294,7 @@ export function createGarden3DSystem(
 
   const leafGeo = createHydrangeaLeafGeometry(isMobile);
   const leafMat = isMobile
-    ? new THREE.MeshLambertMaterial({
+    ? new THREE.MeshBasicMaterial({
         vertexColors: true,
         side: THREE.DoubleSide,
       })
@@ -359,7 +357,7 @@ export function createGarden3DSystem(
 
     const rEff = radius * clusterRadiusBoost;
     const florets: FloretSpec[] = [];
-    // Phân bố 26 (mobile) – 56 (desktop) bông 4 cánh theo lưới Fibonacci trên nửa cầu phồng xốp hướng hơi về camera
+    // Phân bố 14 (mobile Ultra-Lite) – 56 (desktop) bông 4 cánh theo lưới Fibonacci trên nửa cầu phồng xốp
     for (let i = 0; i < floretsPerCluster; i++) {
       const slot = nextFloretSlot++;
       const frac = (i + 0.5) / floretsPerCluster; // 0 = đỉnh chùm, 1 = rìa dưới chùm
@@ -392,8 +390,9 @@ export function createGarden3DSystem(
       } else {
         tmpColor.copy(colDustyPeach).lerp(colHydrangea, shadeT / 0.34);
       }
-      // Giữ tuyến tính êm <= 0.88 trên desktop (dưới threshold Bloom 1.05); trên mobile pha sáng tối sâu hơn theo độ cao
-      const heightShade = isMobile ? 0.76 + ny * 0.26 : 0.84 + ny * 0.08;
+      // Mobile (MeshBasicMaterial, 0 đèn): pha sẵn độ sáng tối 3D theo độ cao & hướng về camera để khối cầu vẫn nổi mềm
+      const frontBoost = isMobile ? Math.max(0, tmpNormal.z) * 0.14 : 0;
+      const heightShade = isMobile ? 0.54 + ny * 0.38 + frontBoost : 0.84 + ny * 0.08;
       tmpColor.multiplyScalar(heightShade);
       floretMesh.setColorAt(slot, tmpColor);
 
@@ -411,7 +410,7 @@ export function createGarden3DSystem(
     }
     if (floretMesh.instanceColor) floretMesh.instanceColor.needsUpdate = true;
 
-    // 3 (mobile) hoặc 4 (desktop) lá cẩm tú cầu bo tròn màu xanh rêu đêm trầm đặt thấp phía sau/dưới chân mỗi chùm
+    // 2 (mobile) hoặc 4 (desktop) lá cẩm tú cầu bo tròn màu xanh rêu đêm trầm đặt thấp phía sau/dưới chân mỗi chùm
     const leaves: LeafSpec[] = [];
     for (let li = 0; li < leavesPerCluster; li++) {
       const slot = nextLeafSlot++;
@@ -450,10 +449,10 @@ export function createGarden3DSystem(
     return true;
   };
 
-  // ───────── PHỦ TRÀN ĐẦY ĐẶN 100% CHIỀU NGANG ĐÁY (Mobile: 16 cụm | Desktop: 34 cụm, CÂN XỨNG TRÁI = PHẢI!) ─────────
+  // ───────── PHỦ TRÀN ĐẦY ĐẶN CHIỀU NGANG ĐÁY (Mobile: 10 cụm | Desktop: 34 cụm, CÂN XỨNG TRÁI = PHẢI!) ─────────
   const halfSpanX = isMobile ? 3.85 : 6.95;
-  const frontPairs = isMobile ? 4 : 8; // Mobile: 4*2 + 1 = 9 cụm hàng trước | Desktop: 17 cụm
-  const backPairs = isMobile ? 3 : 8;  // Mobile: 3*2 + 1 = 7 cụm hàng sau (tổng 16 cụm!) | Desktop: 17 cụm (tổng 34)
+  const frontPairs = isMobile ? 2 : 8; // Mobile: 2*2 + 1 = 5 cụm hàng trước | Desktop: 17 cụm
+  const backPairs = isMobile ? 2 : 8;  // Mobile: 2*2 + 1 = 5 cụm hàng sau (tổng 10 cụm!) | Desktop: 17 cụm (tổng 34)
 
   const addSymmetricRow = (pairs: number, isBackRow: boolean) => {
     // Cụm chính giữa chồng mí kín nền đen sát đáy, thấp gọn không che chữ & nút bấm
@@ -463,7 +462,7 @@ export function createGarden3DSystem(
     spawnCluster((rng() - 0.5) * 0.14, midY, midZ, midRadius, 0.12 + rng() * 0.35);
 
     for (let k = 1; k <= pairs; k++) {
-      // Hàng sau so le nhẹ ở giữa khe hàng trước để phủ kín tuyệt đối 100% bề ngang, 0 mảng đen trống!
+      // Hàng sau so le nhẹ ở giữa khe hàng trước để phủ kín bề ngang, 0 mảng đen trống!
       const rawFrac = isBackRow ? (k - 0.38) / pairs : k / pairs;
       const edgeFactor = Math.min(1, rawFrac);
       const xMag = edgeFactor * halfSpanX;
@@ -489,8 +488,8 @@ export function createGarden3DSystem(
   addSymmetricRow(frontPairs, false);
   addSymmetricRow(backPairs, true);
 
-  // ───────── 28 (mobile) – 68 (desktop) ĐOM ĐÓM VÀNG CHAMPAGNE BAY LỮNG LỜ TRÊN CỤM CẨM TÚ CẦU ─────────
-  const fireflyCount = isMobile ? 28 : 68;
+  // ───────── 14 (mobile Ultra-Lite) – 68 (desktop) ĐOM ĐÓM VÀNG CHAMPAGNE BAY LỮNG LỜ TRÊN CỤM CẨM TÚ CẦU ─────────
+  const fireflyCount = isMobile ? 14 : 68;
   const ffPositions = new Float32Array(fireflyCount * 3);
   const ffSizes = new Float32Array(fireflyCount);
   const ffPhases = new Float32Array(fireflyCount);

@@ -88,7 +88,7 @@ function createNightSkyBackdrop(isMobile: boolean) {
 
 /** Nền sao sâu trong cùng không gian Three.js */
 function createStarfield(isMobile: boolean) {
-  const count = isMobile ? 320 : 1000;
+  const count = isMobile ? 180 : 1000;
   const pos = new Float32Array(count * 3);
   const col = new Float32Array(count * 3);
 
@@ -112,7 +112,7 @@ function createStarfield(isMobile: boolean) {
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
   const mat = new THREE.PointsMaterial({
-    size: isMobile ? 0.068 : 0.052,
+    size: isMobile ? 0.065 : 0.052,
     vertexColors: true,
     transparent: true,
     opacity: 0.76,
@@ -138,6 +138,8 @@ export const WebGLStage = forwardRef<WebGLStageHandle, WebGLStageProps>(function
   const [contextLost, setContextLost] = useState(false);
 
   const engineRef = useRef<{
+    isMobile: boolean;
+    readingPaused: boolean;
     scene: THREE.Scene;
     camera: THREE.PerspectiveCamera;
     bloomPass: UnrealBloomPass | null;
@@ -162,12 +164,14 @@ export const WebGLStage = forwardRef<WebGLStageHandle, WebGLStageProps>(function
     morphTo: (nextStateIdx: number, duration: number, scatterPeak?: number) => void;
     runFinaleSequence: () => void;
     hidePortrait: (immediate?: boolean) => void;
+    pauseForReading: () => void;
+    resumeFromReading: () => void;
   } | null>(null);
 
   useImperativeHandle(ref, () => ({
     burstFireworkAtClient(clientX: number, clientY: number) {
       const eng = engineRef.current;
-      if (!eng) return;
+      if (!eng || eng.readingPaused) return;
       const ndc = new THREE.Vector2(
         (clientX / window.innerWidth) * 2 - 1,
         -(clientY / window.innerHeight) * 2 + 1,
@@ -187,15 +191,17 @@ export const WebGLStage = forwardRef<WebGLStageHandle, WebGLStageProps>(function
     },
     launchGrandSalvo(count = 5) {
       const eng = engineRef.current;
-      if (!eng) return;
+      if (!eng || eng.readingPaused) return;
       eng.fireworks.launchGrandSalvo(count, eng.stage === 'finale');
     },
     launchHeartSalvo(count = 4) {
-      engineRef.current?.fireworks.launchHeartSalvo(count);
+      const eng = engineRef.current;
+      if (!eng || eng.readingPaused) return;
+      eng.fireworks.launchHeartSalvo(count);
     },
     plantGardenAtClient(clientX: number, clientY: number) {
       const eng = engineRef.current;
-      if (!eng) return false;
+      if (!eng || eng.readingPaused) return false;
       const ndc = new THREE.Vector2(
         (clientX / window.innerWidth) * 2 - 1,
         -(clientY / window.innerHeight) * 2 + 1,
@@ -214,18 +220,17 @@ export const WebGLStage = forwardRef<WebGLStageHandle, WebGLStageProps>(function
     const container = hostRef.current;
     if (!container) return;
 
-    // ───────── ADAPTIVE PERFORMANCE TIER: MOBILE / iOS vs DESKTOP ─────────
+    // ───────── ADAPTIVE PERFORMANCE TIER: ULTRA-LITE MOBILE / iOS vs FULL DESKTOP ─────────
     const isMobile = detectMobileDevice();
-    const particleCount = isMobile ? 11500 : 88000;
-    const butterflyCount = isMobile ? 18 : 48;
+    const particleCount = isMobile ? 3000 : 88000;
+    const butterflyCount = isMobile ? 8 : 48;
     const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 
     const width = window.innerWidth;
     const height = window.innerHeight;
     const aspect = width / Math.max(1, height);
-    // Mobile: khóa cứng DPR <= 1.25 để tiết kiệm mạnh VRAM backbuffer trên màn Retina 3x của iPhone
-    const maxDpr = isMobile ? 1.25 : 2;
-    const pixelRatio = Math.min(window.devicePixelRatio || 1, maxDpr);
+    // Mobile Ultra-Lite: khóa cứng DPR = 1 chống nghẽn fill-rate & overdraw trên màn Retina 3x của iPhone
+    const pixelRatio = isMobile ? 1 : Math.min(window.devicePixelRatio || 1, 2);
 
     let renderer: THREE.WebGLRenderer;
     try {
@@ -306,7 +311,7 @@ export const WebGLStage = forwardRef<WebGLStageHandle, WebGLStageProps>(function
     const petalsHorizon = createPetalsAndHorizon(isMobile);
     scene.add(petalsHorizon.group);
 
-    // Vườn Hoa Cẩm Tú Cầu 3D (Mobile: 16 cụm × 26 bông, curveSegments=3, MeshLambertMaterial; Desktop: 34 cụm × 56 bông)
+    // Vườn Hoa Cẩm Tú Cầu 3D (Mobile Ultra-Lite: 10 cụm × 14 bông, MeshBasicMaterial 0 đèn; Desktop: 34 cụm × 56 bông)
     const garden = createGarden3DSystem(isMobile, pixelRatio);
     garden.setViewportAspect(aspect);
     garden.setPixelRatio(pixelRatio);
@@ -317,7 +322,35 @@ export const WebGLStage = forwardRef<WebGLStageHandle, WebGLStageProps>(function
     const portraitPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
     const gardenPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -0.45);
 
+    let rafId = 0;
+    let lastTime = performance.now();
+    let elapsed = 0;
+    let curYaw = 0;
+    let curPitch = 0;
+    let curHeartScale = 1;
+    let isContextLost = false;
+    let disposed = false;
+
+    const lookCenter = new THREE.Vector3(0, 0.25, 0);
+
+    const stopLoop = () => {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    };
+
+    const renderFrame = () => {
+      if (composer) {
+        composer.render();
+      } else {
+        renderer.render(scene, camera);
+      }
+    };
+
     const stateObj = {
+      isMobile,
+      readingPaused: false,
       scene,
       camera,
       bloomPass,
@@ -387,10 +420,62 @@ export const WebGLStage = forwardRef<WebGLStageHandle, WebGLStageProps>(function
         gsap.to(particles.material.uniforms.uParticleFade, { value: 1, duration: 0.6, ease: 'power2.out' });
       },
       /**
+       * Mobile Ultra-Lite: Tạm dừng hẳn vòng lặp renderer.render() khi đang mở Bước 1 (Thư), Bước 2 (Lời Nguyện),
+       * Bước 3 (Chốt Kèo) — giữ 1 khung hình nền tĩnh sạch (không có ảnh Finale đọng lại) để 100% GPU cho lật thư 360°!
+       */
+      pauseForReading() {
+        if (!isMobile || isContextLost) return;
+        stateObj.readingPaused = true;
+        renderer.domElement.dataset.renderPaused = 'true';
+        stopLoop();
+        fireworks.clearPending();
+        stateObj.hidePortrait(true);
+
+        const u = particles.material.uniforms;
+        gsap.killTweensOf(u.uMorph);
+        gsap.killTweensOf(u.uScatter);
+        gsap.killTweensOf(bgColor);
+        gsap.killTweensOf(skyBackdrop.mat.uniforms.uTopColor.value);
+        gsap.killTweensOf(skyBackdrop.mat.uniforms.uBottomColor.value);
+
+        const top = new THREE.Color('#090410');
+        const bot = new THREE.Color('#15061a');
+        bgColor.copy(top);
+        skyBackdrop.mat.uniforms.uTopColor.value.copy(top);
+        skyBackdrop.mat.uniforms.uBottomColor.value.copy(bot);
+        if (scene.fog instanceof THREE.FogExp2) scene.fog.color.copy(bot);
+
+        // Chốt khung hình tĩnh sạch sẽ với Trái Tim 3D + Vườn Cẩm Tú Cầu ở đáy rồi dừng hẳn WebGL loop
+        u.uFromState.value = 2;
+        u.uToState.value = 2;
+        u.uMorph.value = 1;
+        u.uScatter.value = 0;
+        u.uPointerStrength.value = 0;
+        stateObj.currentStateIdx = 2;
+        particles.group.rotation.y = 0;
+        particles.group.scale.setScalar(1);
+
+        curYaw = 0;
+        curPitch = 0;
+        stateObj.targetYaw = 0;
+        stateObj.targetPitch = 0;
+        const camRadius = stateObj.baseCamZ + 1.15;
+        camera.position.set(0, 0.28, camRadius);
+        camera.lookAt(lookCenter);
+
+        renderFrame();
+      },
+      resumeFromReading() {
+        if (!stateObj.readingPaused) return;
+        stateObj.readingPaused = false;
+        renderer.domElement.dataset.renderPaused = 'false';
+        startLoop();
+      },
+      /**
        * Kịch bản Grand Finale 2 giai đoạn điện ảnh:
        * - Giây 0: Bắn ngay lập tức loạt 3 quả pháo hoa 3D lớn (trái, phải, trên) + đàn bướm xoáy tụ
        * - Sau 1.8s: Tản hạt bụi sao ra vòng ngoài (z <= -0.95, r >= 3.25), fade-in ảnh gốc Phương khóa màu <= 0.92
-       *   + đại tiệc pháo hoa 5 giây (11 quả mượt mà trên mobile, 17 quả trên desktop)!
+       *   + đại tiệc pháo hoa 5 giây (9 quả mượt mà trên mobile Ultra-Lite, 17 quả trên desktop)!
        */
       runFinaleSequence() {
         if (stateObj.finaleTimer !== null) {
@@ -437,7 +522,6 @@ export const WebGLStage = forwardRef<WebGLStageHandle, WebGLStageProps>(function
     engineRef.current = stateObj;
 
     // Tải ảnh gốc sắc nét /art/phuong-particle-portrait.png
-    let disposed = false;
     void loadPortraitImage('/art/phuong-particle-portrait.png').then((img) => {
       if (disposed || !img) return;
       particles.setPortraitTexture(img);
@@ -467,6 +551,7 @@ export const WebGLStage = forwardRef<WebGLStageHandle, WebGLStageProps>(function
     };
 
     const onPointerDown = (e: PointerEvent) => {
+      if (stateObj.readingPaused) return;
       const target = e.target as HTMLElement | null;
       if (target?.closest('[data-no-sky], button, a, input, textarea, label, select')) return;
       pointerActive = true;
@@ -480,7 +565,7 @@ export const WebGLStage = forwardRef<WebGLStageHandle, WebGLStageProps>(function
     };
 
     const onPointerMove = (e: PointerEvent) => {
-      if (stateObj.stage === 'reading') {
+      if (stateObj.readingPaused || stateObj.stage === 'reading') {
         pointerActive = false;
         return;
       }
@@ -531,7 +616,7 @@ export const WebGLStage = forwardRef<WebGLStageHandle, WebGLStageProps>(function
       const w = window.innerWidth;
       const h = window.innerHeight;
       const asp = w / Math.max(1, h);
-      const pr = Math.min(window.devicePixelRatio || 1, maxDpr);
+      const pr = isMobile ? 1 : Math.min(window.devicePixelRatio || 1, 2);
       const mobileNow = isMobile || w < 768;
       stateObj.baseCamZ = mobileNow ? 9.6 : 7.8;
 
@@ -550,28 +635,16 @@ export const WebGLStage = forwardRef<WebGLStageHandle, WebGLStageProps>(function
       fireworks.setPixelRatio(pr);
       garden.setViewportAspect(asp);
       garden.setPixelRatio(pr);
+
+      // Nếu đang tạm dừng ở chế độ đọc thư trên mobile, vẽ lại đúng 1 khung hình tĩnh để không bị đen canvas khi thanh địa chỉ Safari co giãn
+      if (stateObj.readingPaused && !isContextLost) {
+        renderFrame();
+      }
     };
     window.addEventListener('resize', onResize);
 
-    let rafId = 0;
-    let lastTime = performance.now();
-    let elapsed = 0;
-    let curYaw = 0;
-    let curPitch = 0;
-    let curHeartScale = 1;
-    let isContextLost = false;
-
-    const lookCenter = new THREE.Vector3(0, 0.25, 0);
-
-    const stopLoop = () => {
-      if (rafId) {
-        cancelAnimationFrame(rafId);
-        rafId = 0;
-      }
-    };
-
     const animate = (now: number) => {
-      if (disposed || isContextLost || document.visibilityState === 'hidden') {
+      if (disposed || isContextLost || stateObj.readingPaused || document.visibilityState === 'hidden') {
         rafId = 0;
         return;
       }
@@ -591,7 +664,7 @@ export const WebGLStage = forwardRef<WebGLStageHandle, WebGLStageProps>(function
       pu.uPointerVel.value.copy(pointerVel);
       pu.uPointerStrength.value = pointerStrength;
 
-      // Nhịp tim đập êm (lub-dub) + xoay 3D chậm khi hiển thị Trái Tim 3D cổ điển (reading)
+      // Nhịp tim đập êm (lub-dub) + xoay 3D chậm khi hiển thị Trái Tim 3D cổ điển (reading trên Desktop)
       if (stateObj.stage === 'reading') {
         particles.group.rotation.y += dt * 0.34;
         if (!reducedMotion) {
@@ -648,15 +721,11 @@ export const WebGLStage = forwardRef<WebGLStageHandle, WebGLStageProps>(function
       garden.update(elapsed, dt);
       starfield.points.rotation.y = elapsed * 0.008;
 
-      if (composer) {
-        composer.render();
-      } else {
-        renderer.render(scene, camera);
-      }
+      renderFrame();
     };
 
     const startLoop = () => {
-      if (rafId || disposed || isContextLost || document.visibilityState === 'hidden') return;
+      if (rafId || disposed || isContextLost || stateObj.readingPaused || document.visibilityState === 'hidden') return;
       lastTime = performance.now();
       rafId = requestAnimationFrame(animate);
     };
@@ -691,6 +760,7 @@ export const WebGLStage = forwardRef<WebGLStageHandle, WebGLStageProps>(function
     window.addEventListener('pageshow', onPageShow);
     renderer.domElement.addEventListener('webglcontextlost', onContextLost, false);
 
+    renderer.domElement.dataset.renderPaused = 'false';
     startLoop();
 
     return () => {
@@ -745,6 +815,13 @@ export const WebGLStage = forwardRef<WebGLStageHandle, WebGLStageProps>(function
       window.clearTimeout(eng.finaleTimer);
       eng.finaleTimer = null;
     }
+
+    // Mobile Ultra-Lite: Tạm dừng hẳn WebGL khi mở Bước 1 (Thư), Bước 2 (Lời Nguyện), Bước 3 (Chốt Kèo)
+    if (stage === 'reading' && eng.isMobile) {
+      eng.pauseForReading();
+      return;
+    }
+    eng.resumeFromReading();
 
     const setSkyTone = (topHex: string, bottomHex: string, bloomStrength: number, waterGlow: number) => {
       const top = new THREE.Color(topHex);
@@ -806,6 +883,7 @@ export const WebGLStage = forwardRef<WebGLStageHandle, WebGLStageProps>(function
       setSkyTone('#090410', '#16071c', 0.62, 0.9);
       if (eng.currentStateIdx !== 1) eng.morphTo(1, 1.6, 0.28);
     } else if (stage === 'reading') {
+      // Desktop: giữ nguyên 100% Trái Tim 3D đập êm & xoay mượt
       eng.hidePortrait();
       eng.butterflies.setMode('reading');
       eng.fireworks.setDensity('reading');

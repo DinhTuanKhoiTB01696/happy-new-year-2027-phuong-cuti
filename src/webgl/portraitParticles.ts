@@ -112,13 +112,13 @@ const VERTEX_SHADER = /* glsl */ `
     vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
     gl_Position = projectionMatrix * mvPos;
 
-    // Riêng trạng thái Trái Tim 3D: tăng kích thước hạt lên ~1.46x để khối đặc dày, rõ nét nổi bật!
-    // Trên mobile nhân thêm uPointSize (1.45x) để 11.5k hạt vẫn căng đặc và có vầng hào quang mềm không cần Bloom
+    // Riêng trạng thái Trái Tim 3D: tăng nhẹ kích thước hạt để khối đặc dày, rõ nét nổi bật!
+    // Mobile (3.000 hạt, DPR=1): giữ uPointSize vừa phải & giới hạn maxPt=9px để tránh overdraw chồng đè điểm ảnh
     float randSize = mix(0.7, 1.18, aRandom.w);
-    float heartSizeBoost = mix(1.0, 1.46, heartWeight);
+    float heartSizeBoost = mix(1.0, mix(1.46, 1.32, uMobileGlow), heartWeight);
     float size = uBaseSize * uPointSize * randSize * heartSizeBoost * uPixelRatio * (1.0 + swirlIntensity * 0.22);
-    float maxPt = mix(18.0, 26.0, uMobileGlow);
-    gl_PointSize = clamp(size * (6.9 / max(1.8, -mvPos.z)), 1.5, maxPt);
+    float maxPt = mix(18.0, 9.0, uMobileGlow);
+    gl_PointSize = clamp(size * (6.9 / max(1.8, -mvPos.z)), 1.4, maxPt);
 
     vec3 mixedColor = mix(fromC, toC, eased);
     float glint = smoothstep(0.92, 1.0, sin(uTime * 2.4 + aRandom.w * 42.0) * 0.5 + 0.5);
@@ -157,20 +157,17 @@ const FRAGMENT_SHADER = /* glsl */ `
     vec2 uv = gl_PointCoord * 2.0 - 1.0;
 
     if (uMobileGlow > 0.5) {
-      // Mobile (0MB Bloom): chuyển sang sRGB sáng rực + vầng hào quang mềm smoothstep + AdditiveBlending
+      // Mobile Ultra-Lite (0MB Bloom, DPR=1): hạt tròn mềm gọn chống overdraw + bù gamma sRGB sáng rõ
       float d = length(uv);
       if (d > 1.0) discard;
 
-      float diamond = abs(uv.x) + abs(uv.y);
-      float core = 1.0 - smoothstep(0.0, 0.48, mix(diamond, d, 0.55));
-      float halo = 1.0 - smoothstep(0.0, 1.0, d);
-      float softBloom = halo * halo;
+      float core = 1.0 - smoothstep(0.0, 0.55, d);
+      float halo = 1.0 - smoothstep(0.15, 1.0, d);
 
-      // Bù đường cong gamma linear → sRGB (không chạy OutputPass) giúp hạt vàng hồng & trái tim căng sáng rực rỡ
-      vec3 lifted = pow(max(vColor, vec3(0.0)), vec3(0.62)) * 1.18;
-      vec3 col = mix(lifted, lifted * 1.24 + vec3(0.24, 0.16, 0.18), core * (0.42 + vSparkle * 0.58));
-      float alpha = clamp(core * 0.88 + softBloom * 0.46, 0.0, 1.0) * vAlpha;
-      if (alpha < 0.01) discard;
+      vec3 lifted = pow(max(vColor, vec3(0.0)), vec3(0.58)) * 1.22;
+      vec3 col = mix(lifted, lifted * 1.2 + vec3(0.22, 0.15, 0.17), core * (0.4 + vSparkle * 0.55));
+      float alpha = clamp(core * 0.92 + halo * 0.36, 0.0, 1.0) * vAlpha;
+      if (alpha < 0.02) discard;
       gl_FragColor = vec4(col, alpha);
       return;
     }
@@ -214,7 +211,7 @@ export interface PortraitParticleSystem {
 export function createPortraitParticleSystem(
   buffers: ParticleBuffers,
   isMobile: boolean,
-  pixelRatio = Math.min(window.devicePixelRatio || 1, isMobile ? 1.25 : 2),
+  pixelRatio = isMobile ? 1 : Math.min(window.devicePixelRatio || 1, 2),
 ): PortraitParticleSystem {
   const group = new THREE.Group();
 
@@ -239,13 +236,13 @@ export function createPortraitParticleSystem(
     fragmentShader: FRAGMENT_SHADER,
     transparent: true,
     depthWrite: false,
-    // Mobile dùng AdditiveBlending + radial glow bù lại độ lung linh của Bloom với 0MB VRAM
+    // Mobile dùng AdditiveBlending + radial glow gọn bù lại độ lung linh của Bloom với 0MB VRAM
     blending: isMobile ? THREE.AdditiveBlending : THREE.NormalBlending,
     uniforms: {
       uTime: { value: 0 },
       uPixelRatio: { value: pixelRatio },
-      uBaseSize: { value: isMobile ? 2.85 : 1.56 },
-      uPointSize: { value: isMobile ? 1.45 : 1.0 },
+      uBaseSize: { value: isMobile ? 2.55 : 1.56 },
+      uPointSize: { value: isMobile ? 1.2 : 1.0 },
       uMobileGlow: { value: isMobile ? 1.0 : 0.0 },
       uFromState: { value: 0 },
       uToState: { value: 0 },
